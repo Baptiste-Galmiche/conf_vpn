@@ -1,0 +1,7 @@
+export WSTUNNEL_HTTP_UPGRADE_PATH_PREFIX='smzkFTnraoSwGlMOGZGy50OxZ9NTb6fo'
+ssh -N -p 5888 tunnel@127.0.0.1 \
+  -i ~/.ssh/tunnel_vps \
+  -o ProxyCommand='/root/wstunnel client -L stdio://127.0.0.1:5888 wss://web.bgalmiche.com' \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new \
+  -R 127.0.0.1:8443:10.2.3.100:443
