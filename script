@@ -1,0 +1,54 @@
+cat > /root/check_j27.sh <<'EOF'
+#!/bin/bash
+ok(){ echo "[OK] $1"; }; ko(){ echo "[KO] $1"; }
+t(){ desc="$1"; shift; if eval "$@" >/dev/null 2>&1; then ok "$desc"; else ko "$desc"; fi; }
+
+echo "=== LVM ==="
+t "PV sur 2 disques"            '[ $(pvs --noheadings | wc -l) -ge 2 ]'
+t "VG vgstorage avec 2 PV"      '[ "$(vgs --noheadings -o pv_count vgstorage | tr -d " ")" = 2 ]'
+t "LV lvdatastorage 2G"         '[ "$(lvs --noheadings --units g -o lv_size vgstorage/lvdatastorage | tr -d " ")" = "2.00g" ]'
+t "LV lviscsi 2G"               '[ "$(lvs --noheadings --units g -o lv_size vgstorage/lviscsi | tr -d " ")" = "2.00g" ]'
+t "lvdatastorage en ext4"       '[ "$(blkid -s TYPE -o value /dev/vgstorage/lvdatastorage)" = ext4 ]'
+t "monté sur /srv/datastorage"  'findmnt -n /srv/datastorage'
+t "entrée fstab"                'grep -E "lvdatastorage|vgstorage-lvdatastorage" /etc/fstab'
+t "fstab valide"                'findmnt --verify --tab-file /etc/fstab'
+
+echo "=== iSCSI ==="
+t "targetcli installé"          'which targetcli'
+t "service target actif"        'systemctl is-active rtslib-fb-targetd || systemctl is-active rtslib-fb-target || systemctl is-active targetclid'
+t "backstore sur lviscsi"       'targetcli ls | grep -q lviscsi'
+t "ACL initiator hqmailsrv"     'targetcli ls | grep -qi hqmailsrv'
+t "port 3260 en écoute"         'ss -tln | grep -q ":3260"'
+t "session active (initiator)"  'targetcli sessions | grep -q .'
+
+echo "=== Samba ==="
+t "utilisateur jean"            'id jean'
+t "utilisateur tom"             'id tom'
+t "utilisateur emma"            'id emma'
+t "comptes Samba (pdbedit)"     '[ $(pdbedit -L | grep -Ec "^(jean|tom|emma):") -eq 3 ]'
+t "dossier public"              '[ -d /srv/datastorage/shares/public ]'
+t "dossier private"             '[ -d /srv/datastorage/shares/private ]'
+t "testparm sans erreur"        'testparm -s'
+t "smbd actif"                  'systemctl is-active smbd'
+t "Public read only"            'testparm -s --section-name=Public 2>/dev/null | grep -Eiq "read only = Yes"'
+t "Public invité autorisé"      'testparm -s --section-name=Public 2>/dev/null | grep -Eiq "guest ok = Yes"'
+t "Private caché"               'testparm -s --section-name=Private 2>/dev/null | grep -Eiq "browseable = No"'
+t "Private hide dot files"      'testparm -s --section-name=Private 2>/dev/null | grep -Eiq "hide dot files = Yes"'
+t "Private veto exe+zip"        'testparm -s --section-name=Private 2>/dev/null | grep -i "veto files" | grep -qi exe && testparm -s --section-name=Private 2>/dev/null | grep -i "veto files" | grep -qi zip'
+t "Private hosts allow"         'testparm -s --section-name=Private 2>/dev/null | grep -q "hosts allow"'
+t "Private write list tom emma" 'testparm -s --section-name=Private 2>/dev/null | grep -i "write list" | grep -q tom'
+t "Private read list jean"      'testparm -s --section-name=Private 2>/dev/null | grep -i "read list" | grep -q jean'
+t "Public listé, Private non"   'smbclient -L //localhost -N 2>/dev/null | grep -q Public && ! smbclient -L //localhost -N 2>/dev/null | grep -q Private'
+t "Public: écriture refusée"    '! smbclient //localhost/Public -N -c "mkdir zz" 2>&1 | grep -qv DENIED'
+t "Tom écrit .txt"              'echo x>/tmp/a.txt; smbclient //localhost/Private -U tom%P@ssw0rd -c "put /tmp/a.txt a.txt; rm a.txt"'
+t "Tom .exe refusé"             '! smbclient //localhost/Private -U tom%P@ssw0rd -c "put /tmp/a.txt a.exe"'
+t "Tom .zip refusé"             '! smbclient //localhost/Private -U tom%P@ssw0rd -c "put /tmp/a.txt a.zip"'
+t "Jean lit"                    'smbclient //localhost/Private -U jean%P@ssw0rd -c ls'
+t "Jean écriture refusée"       '! smbclient //localhost/Private -U jean%P@ssw0rd -c "put /tmp/a.txt j.txt"'
+
+echo "=== Bonus AD ==="
+t "jonction AD"                 'net ads testjoin'
+t "winbind actif"               'systemctl is-active winbind'
+t "auth AD (wbinfo)"            'wbinfo -t'
+EOF
+chmod +x /root/check_j27.sh && /root/check_j27.sh
